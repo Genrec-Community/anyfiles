@@ -3,8 +3,8 @@ name: Android debug APK (with Craft engines)
 on:
   push:
     branches: [main]
-    paths:
-      - "anyfiles-src.zip"
+    paths-ignore:
+      - "**.md"
   workflow_dispatch:
 
 permissions:
@@ -22,21 +22,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Unpack source zip (first run only)
+      - name: Assemble sources from Anyfiles + Craft overlay (first run only)
         run: |
           set -euo pipefail
-          if [ -f anyfiles-src.zip ]; then
-            unzip -q -o anyfiles-src.zip
-            rm anyfiles-src.zip
+          if [ ! -d app ]; then
+            git clone -q https://github.com/Shyamnath-Sankar/Anyfiles /tmp/src
+            git -C /tmp/src checkout -q 3d9083a
+            rsync -a --exclude .git --exclude .github /tmp/src/ ./
+            python3 ci/bootstrap.py
+            chmod +x ci/*.sh
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add -A
-            git commit -m "Add AnyFiles with Craft engines (WordCraft, GridCraft, DeckCraft, PdfCraft)"
+            git commit -q -m "Add AnyFiles with Craft engines (WordCraft, GridCraft, DeckCraft, PdfCraft)"
             git push origin HEAD:main
           fi
 
       - name: Fetch the Craft engine web builds (pinned in ci/craft-sources.txt)
-        run: ci/fetch_engines.sh
+        run: bash ci/fetch_engines.sh
 
       - uses: actions/setup-java@v4
         with:
@@ -48,8 +51,9 @@ jobs:
           gradle-version: "9.3.1"
           cache-read-only: false
 
-      - name: Restore shared debug keystore
-        run: base64 -d ci/debug.keystore.b64 > debug.keystore
+      - name: Create debug keystore
+        run: |
+          keytool -genkeypair -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
 
       - name: Build debug APK
         run: gradle :app:assembleDebug --stacktrace
@@ -90,6 +94,8 @@ jobs:
         sample: [docx, xlsx, pptx, pdf]
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
 
       - uses: actions/download-artifact@v4
         with:
