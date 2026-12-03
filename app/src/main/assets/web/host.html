@@ -89,7 +89,7 @@
     frame.style.transformOrigin = '0 0';
     frame.style.transform = k === 1 ? '' : 'scale(' + (1 / k) + ')';
     frame.style.height = Math.round(h * k) + 'px';
-    frame.style.width = w + 'px';
+    frame.style.width = Math.round(w * k) + 'px';
   }
   fit();
   window.addEventListener('resize', fit);
