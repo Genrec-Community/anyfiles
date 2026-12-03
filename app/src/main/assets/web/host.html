@@ -103,7 +103,7 @@
       for (var i = 0; i < cs.length; i++) s += ' [c' + i + ' ' + cs[i].width + 'x' + cs[i].height + ' css=' + cs[i].clientWidth + 'x' + cs[i].clientHeight + ']';
       void s;
     } catch (e) { console.log('DIAG err ' + e); }
-    if (++diagN > 8) clearInterval(diagT);
+    if (++diagN > 0) clearInterval(diagT);
   }, 3000);
   frame.src = src;
 })();
