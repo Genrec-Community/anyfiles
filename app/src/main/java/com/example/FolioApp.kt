@@ -132,7 +132,7 @@ fun FolioApp(
                             val posOverride = if (posRaw >= 0) posRaw else null
 
                             val engineFlag = androidx.compose.ui.platform.LocalContext.current.filesDir.resolve("use_engine")
-                            var useNativeEngine by rememberSaveable(docId) { mutableStateOf(!engineFlag.exists()) }
+                            var useNativeEngine by rememberSaveable(docId) { mutableStateOf(engineFlag.exists() && false) }
                             val docMeta by repository.observeDocument(docId)
                                 .collectAsStateWithLifecycle(initialValue = null)
                             val craftDoc = docMeta?.document
