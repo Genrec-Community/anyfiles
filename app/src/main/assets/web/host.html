@@ -101,7 +101,7 @@
       var cs = d ? d.querySelectorAll('canvas') : [];
       var s = 'DIAG win=' + window.innerWidth + 'x' + window.innerHeight + ' body=' + document.body.clientHeight + ' iframe=' + frame.clientWidth + 'x' + frame.clientHeight + ' canvases=' + cs.length + ' dpr=' + w.devicePixelRatio + ' gpu=' + !!w.navigator.gpu;
       for (var i = 0; i < cs.length; i++) s += ' [c' + i + ' ' + cs[i].width + 'x' + cs[i].height + ' css=' + cs[i].clientWidth + 'x' + cs[i].clientHeight + ']';
-      console.log(s);
+      void s;
     } catch (e) { console.log('DIAG err ' + e); }
     if (++diagN > 8) clearInterval(diagT);
   }, 3000);
