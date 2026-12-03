@@ -81,7 +81,7 @@
   // Native side confirms a save so the engine can clear its dirty flag.
   window.anyFilesSaved = function (id) { if (id) post('saved', { id: id }); };
 
-  var src = app + '/index.html?host=parent' + (app === 'pdfcraft' ? '&control=1' : '') + (author ? '&author=' + encodeURIComponent(author) : '');
+  var src = app + '/index.html?host=parent' + (app === 'pdfcraft' ? '&control=1' : '') + (app === 'gridcraft' ? '&chrome=notitlebar' : '') + (author ? '&author=' + encodeURIComponent(author) : '');
   function fit() {
     var h = window.innerHeight || document.documentElement.clientHeight || screen.height;
     var w = window.innerWidth || document.documentElement.clientWidth || screen.width;
