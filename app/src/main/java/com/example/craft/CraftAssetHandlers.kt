@@ -15,7 +15,7 @@ class CraftWebAssetHandler(private val context: Context) : WebViewAssetLoader.Pa
         val clean = path.trimStart('/')
         if (clean.contains("..")) return notFound()
         return try {
-            val stream = context.assets.open("web/$clean")
+            val stream = CraftEngineStore.open(context, clean)
             WebResourceResponse(mimeFor(clean), if (isText(clean)) "utf-8" else null, 200, "OK", headers(), stream)
         } catch (_: FileNotFoundException) {
             notFound()
