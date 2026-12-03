@@ -10,6 +10,7 @@ adb logcat -c
 adb push "samples/sample.$S" /data/local/tmp/sample.$S
 adb shell run-as $PKG mkdir -p files
 adb shell run-as $PKG cp /data/local/tmp/sample.$S files/sample.$S
+adb shell run-as $PKG sh -c 'echo 1 > files/use_engine'
 case "$S" in
   docx) MIME=application/vnd.openxmlformats-officedocument.wordprocessingml.document;;
   xlsx) MIME=application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;;
