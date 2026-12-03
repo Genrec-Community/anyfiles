@@ -85,7 +85,7 @@
     try {
       var d = frame.contentDocument, w = frame.contentWindow;
       var cs = d ? d.querySelectorAll('canvas') : [];
-      var s = 'DIAG iframe=' + frame.clientWidth + 'x' + frame.clientHeight + ' canvases=' + cs.length + ' dpr=' + w.devicePixelRatio + ' gpu=' + !!w.navigator.gpu + ' ua=' + navigator.userAgent;
+      var s = 'DIAG win=' + window.innerWidth + 'x' + window.innerHeight + ' body=' + document.body.clientHeight + ' iframe=' + frame.clientWidth + 'x' + frame.clientHeight + ' canvases=' + cs.length + ' dpr=' + w.devicePixelRatio + ' gpu=' + !!w.navigator.gpu;
       for (var i = 0; i < cs.length; i++) s += ' [c' + i + ' ' + cs[i].width + 'x' + cs[i].height + ' css=' + cs[i].clientWidth + 'x' + cs[i].clientHeight + ']';
       console.log(s);
     } catch (e) { console.log('DIAG err ' + e); }
