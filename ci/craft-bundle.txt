@@ -1,0 +1,674 @@
+#####FILE NOTICE-CRAFT.md
+# Third-party engines
+
+AnyFiles opens and edits PDF, DOCX, XLSX and PPTX files with these open-source engines, built from
+source in CI as WebAssembly and bundled into the app (assets/web). Each is dual-licensed
+MIT OR Apache-2.0; their full license texts are copied next to each bundle in the APK.
+
+- WordCraft  https://github.com/storytold/wordcraft  (DOCX)
+- GridCraft  https://github.com/storytold/gridcraft  (XLSX)
+- DeckCraft  https://github.com/storytold/deckcraft  (PPTX)
+- PdfCraft   https://github.com/storytold/pdfcraft   (PDF)
+
+Pinned upstream versions are listed in `ci/craft-sources.txt`.
+#####FILE app/src/main/assets/web/host.html
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>AnyFiles engine host</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #f1f1f3; }
+  iframe { border: 0; width: 100%; height: 100%; display: block; }
+</style>
+</head>
+<body>
+<iframe id="engine" allow="clipboard-read; clipboard-write"></iframe>
+<script>
+(function () {
+  var q = new URLSearchParams(location.search);
+  var app = q.get('app');
+  var token = q.get('doc');
+  var name = q.get('name') || 'document';
+  var author = q.get('author') || '';
+  var frame = document.getElementById('engine');
+  var origin = location.origin;
+  var bridge = window.AnyFilesBridge;
+  var opened = false;
+
+  function post(kind, fields) {
+    var msg = Object.assign({ type: app + ':' + kind }, fields || {});
+    frame.contentWindow.postMessage(msg, origin);
+  }
+
+  async function openDocument() {
+    if (opened) return;
+    opened = true;
+    try {
+      var res = await fetch('/doc/' + encodeURIComponent(token), { cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      var bytes = await res.arrayBuffer();
+      frame.contentWindow.postMessage({ type: app + ':open', name: name, bytes: bytes }, origin, [bytes]);
+      if (bridge) bridge.opened();
+    } catch (e) {
+      if (bridge) bridge.failed('could not read the document: ' + e);
+    }
+  }
+
+  function toBase64(buf) {
+    var bin = '', arr = new Uint8Array(buf), step = 0x8000;
+    for (var i = 0; i < arr.length; i += step) {
+      bin += String.fromCharCode.apply(null, arr.subarray(i, i + step));
+    }
+    return btoa(bin);
+  }
+
+  function sendSave(d) {
+    if (!bridge) return;
+    var buf = d.bytes instanceof ArrayBuffer ? d.bytes : (d.bytes && d.bytes.buffer ? d.bytes.buffer : null);
+    if (!buf) { bridge.failed('save carried no bytes'); return; }
+    var sid = String(Date.now()) + Math.random().toString(36).slice(2);
+    var CH = 600000; // bytes per chunk before base64
+    var total = Math.max(1, Math.ceil(buf.byteLength / CH));
+    for (var i = 0; i < total; i++) {
+      var part = buf.slice(i * CH, Math.min(buf.byteLength, (i + 1) * CH));
+      bridge.saveChunk(sid, i, total, String(d.name || name), !!d.saveAs, !!d.export, d.id ? String(d.id) : '', toBase64(part));
+    }
+  }
+
+  window.addEventListener('message', function (e) {
+    if (e.source !== frame.contentWindow || e.origin !== origin) return;
+    var d = e.data;
+    if (!d || typeof d.type !== 'string') return;
+    var i = d.type.indexOf(':');
+    if (i < 0 || d.type.slice(0, i) !== app) return;
+    var kind = d.type.slice(i + 1);
+    if (kind === 'ready') { openDocument(); }
+    else if (kind === 'save') { sendSave(d); }
+    else if (kind === 'dirty') { if (bridge) bridge.dirty(!!d.dirty); }
+    else if (kind === 'failed') { if (bridge) bridge.failed(String(d.error || 'engine failed to start')); }
+  });
+
+  // Native side confirms a save so the engine can clear its dirty flag.
+  window.anyFilesSaved = function (id) { if (id) post('saved', { id: id }); };
+
+  var src = app + '/index.html?host=parent' + (author ? '&author=' + encodeURIComponent(author) : '');
+  frame.src = src;
+})();
+</script>
+</body>
+</html>
+#####FILE app/src/main/java/com/example/craft/CraftAssetHandlers.kt
+package com.example.craft
+
+import android.content.Context
+import android.net.Uri
+import android.webkit.WebResourceResponse
+import androidx.webkit.WebViewAssetLoader
+import java.io.ByteArrayInputStream
+import java.io.FileNotFoundException
+
+const val CRAFT_HOST = "appassets.androidplatform.net"
+
+/** Serves assets/web/** with the MIME types the WASM bundles need (notably application/wasm). */
+class CraftWebAssetHandler(private val context: Context) : WebViewAssetLoader.PathHandler {
+    override fun handle(path: String): WebResourceResponse? {
+        val clean = path.trimStart('/')
+        if (clean.contains("..")) return notFound()
+        return try {
+            val stream = context.assets.open("web/$clean")
+            WebResourceResponse(mimeFor(clean), if (isText(clean)) "utf-8" else null, 200, "OK", headers(), stream)
+        } catch (_: FileNotFoundException) {
+            notFound()
+        } catch (_: Exception) {
+            notFound()
+        }
+    }
+
+    private fun headers() = mapOf("Cache-Control" to "no-cache", "Cross-Origin-Resource-Policy" to "same-origin")
+
+    private fun notFound() = WebResourceResponse(
+        "text/plain", "utf-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0))
+    )
+
+    private fun isText(p: String) = mimeFor(p).let {
+        it.startsWith("text/") || it == "application/json" || it == "image/svg+xml"
+    }
+
+    private fun mimeFor(path: String): String = when (path.substringAfterLast('.', "").lowercase()) {
+        "html", "htm" -> "text/html"
+        "js", "mjs" -> "text/javascript"
+        "wasm" -> "application/wasm"
+        "css" -> "text/css"
+        "json", "webmanifest" -> "application/json"
+        "png" -> "image/png"
+        "jpg", "jpeg" -> "image/jpeg"
+        "svg" -> "image/svg+xml"
+        "ico" -> "image/x-icon"
+        "ttf" -> "font/ttf"
+        "otf" -> "font/otf"
+        "woff" -> "font/woff"
+        "woff2" -> "font/woff2"
+        "txt" -> "text/plain"
+        else -> "application/octet-stream"
+    }
+}
+
+/** Streams the document being edited to the page (GET /doc/<token>), straight from its content URI. */
+class CraftDocHandler(
+    private val context: Context,
+    private val lookup: (String) -> Uri?
+) : WebViewAssetLoader.PathHandler {
+    override fun handle(path: String): WebResourceResponse? {
+        val uri = lookup(path.trim('/')) ?: return missing()
+        return try {
+            val stream = context.contentResolver.openInputStream(uri) ?: return missing()
+            WebResourceResponse(
+                "application/octet-stream", null, 200, "OK",
+                mapOf("Cache-Control" to "no-store"), stream
+            )
+        } catch (_: Exception) {
+            missing()
+        }
+    }
+
+    private fun missing() = WebResourceResponse(
+        "text/plain", "utf-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0))
+    )
+}
+#####FILE app/src/main/java/com/example/craft/CraftEditorScreen.kt
+package com.example.craft
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.provider.OpenableColumns
+import android.util.Base64
+import android.webkit.ConsoleMessage
+import android.webkit.JavascriptInterface
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.webkit.WebViewAssetLoader
+import com.example.data.local.DocumentEntity
+import com.example.data.repository.FolioRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.util.UUID
+
+private const val START_TIMEOUT_MS = 90_000L
+
+internal class PendingSave(val name: String, val saveAs: Boolean, val export: Boolean, val id: String, val bytes: ByteArray)
+
+/**
+ * Opens a document in one of the Craft WASM engines inside a WebView and writes saves back to the
+ * document (or to a file the user picks for exports and Save As).
+ */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun CraftEditorScreen(
+    engine: CraftEngine,
+    document: DocumentEntity,
+    repository: FolioRepository,
+    onNavigateBack: () -> Unit,
+    onEngineFailed: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val main = remember { Handler(Looper.getMainLooper()) }
+
+    val token = remember(document.id) { UUID.randomUUID().toString() }
+    var target by remember(document.id) { mutableStateOf(Uri.parse(document.uriString)) }
+    var ready by remember(document.id) { mutableStateOf(false) }
+    var dirty by remember(document.id) { mutableStateOf(false) }
+    var showDiscard by remember { mutableStateOf(false) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var pendingPicker by remember { mutableStateOf<PendingSave?>(null) }
+    var fileChooserCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+
+    fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+
+    fun confirmSaved(id: String) {
+        if (id.isNotEmpty()) {
+            webViewRef?.evaluateJavascript("window.anyFilesSaved && window.anyFilesSaved(${JSONObject.quote(id)})", null)
+        }
+    }
+
+    fun writeTo(uri: Uri, save: PendingSave, isOriginal: Boolean) {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val out = context.contentResolver.openOutputStream(uri, "wt")
+                        ?: error("cannot open $uri for writing")
+                    out.use { it.write(save.bytes) }
+                }
+            }
+            if (result.isSuccess) {
+                toast(if (isOriginal) "Saved" else "Saved a copy")
+                confirmSaved(save.id)
+                if (isOriginal) {
+                    runCatching { repository.updateAfterSave(document.id, save.bytes.size.toLong(), 1) }
+                }
+            } else if (isOriginal) {
+                // The original is read-only (for example a shared file): fall back to a picker.
+                pendingPicker = save
+            } else {
+                toast("Could not save: ${result.exceptionOrNull()?.message ?: "unknown error"}")
+            }
+        }
+    }
+
+    val createDocLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val save = pendingPicker
+        pendingPicker = null
+        val uri = res.data?.data
+        if (save != null && res.resultCode == Activity.RESULT_OK && uri != null) {
+            // A Save As that keeps the document (not a PDF/text export) becomes the new target.
+            if (save.saveAs || !save.export) target = uri
+            writeTo(uri, save, isOriginal = false)
+        }
+    }
+
+    val chooserLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val cb = fileChooserCallback
+        fileChooserCallback = null
+        val data = res.data
+        val uris: Array<Uri>? = when {
+            res.resultCode != Activity.RESULT_OK || data == null -> null
+            data.clipData != null -> Array(data.clipData!!.itemCount) { data.clipData!!.getItemAt(it).uri }
+            data.data != null -> arrayOf(data.data!!)
+            else -> null
+        }
+        cb?.onReceiveValue(uris)
+    }
+
+    fun handleSave(save: PendingSave) {
+        val origExt = document.displayName.substringAfterLast('.', "").lowercase()
+        val newExt = save.name.substringAfterLast('.', "").lowercase()
+        val overwrite = !save.saveAs && !save.export && (newExt == origExt || newExt.isEmpty())
+        if (overwrite) {
+            writeTo(target, save, isOriginal = true)
+        } else {
+            pendingPicker = save
+        }
+    }
+
+    LaunchedEffect(pendingPicker) {
+        val save = pendingPicker ?: return@LaunchedEffect
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = mimeForName(save.name)
+            putExtra(Intent.EXTRA_TITLE, save.name)
+        }
+        createDocLauncher.launch(intent)
+    }
+
+    // The engine has this long to say it is ready, otherwise fall back to the built-in viewer.
+    LaunchedEffect(document.id) {
+        delay(START_TIMEOUT_MS)
+        if (!ready) {
+            toast("${engine.title} did not start; using the built-in viewer")
+            onEngineFailed()
+        }
+    }
+
+    // The document stream always serves the document's original URI as opened, not a Save As target.
+    val sourceUri = remember(document.id) { Uri.parse(document.uriString) }
+    val docLoader = remember(sourceUri) {
+        WebViewAssetLoader.Builder()
+            .setDomain(CRAFT_HOST)
+            .addPathHandler("/web/", CraftWebAssetHandler(context))
+            .addPathHandler("/doc/", CraftDocHandler(context) { t -> if (t == token) sourceUri else null })
+            .build()
+    }
+
+    val bridge = remember(document.id) {
+        CraftBridge(
+            onOpened = {
+                android.util.Log.i("CraftWeb", "OPENED ${engine.id}")
+                main.post { ready = true }
+            },
+            onDirty = { value -> main.post { dirty = value } },
+            onFailed = { message ->
+                android.util.Log.w("CraftWeb", "FAILED ${engine.id}: $message")
+                main.post {
+                    toast("${engine.title}: $message")
+                    if (!ready) onEngineFailed()
+                }
+            },
+            onSave = { save -> main.post { handleSave(save) } }
+        )
+    }
+
+    BackHandler {
+        if (dirty) showDiscard = true else onNavigateBack()
+    }
+
+    if (showDiscard) {
+        AlertDialog(
+            onDismissRequest = { showDiscard = false },
+            title = { Text("Unsaved changes") },
+            text = { Text("Use the app's File menu to save, or leave and lose your changes.") },
+            confirmButton = {
+                TextButton(onClick = { showDiscard = false; onNavigateBack() }) { Text("Discard") }
+            },
+            dismissButton = { TextButton(onClick = { showDiscard = false }) { Text("Keep editing") } }
+        )
+    }
+
+    DisposableEffect(document.id) {
+        onDispose {
+            webViewRef?.let {
+                it.stopLoading()
+                it.removeAllViews()
+                it.destroy()
+            }
+            webViewRef = null
+        }
+    }
+
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = { if (dirty) showDiscard = true else onNavigateBack() }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                }
+                Text(
+                    text = document.displayName + if (dirty) " \u2022" else "",
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = engine.title,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(end = 16.dp)
+                )
+            }
+            Box(modifier = Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.allowFileAccess = false
+                            settings.allowContentAccess = false
+                            settings.mediaPlaybackRequiresUserGesture = false
+                            settings.cacheMode = WebSettings.LOAD_DEFAULT
+                            settings.setSupportZoom(false)
+                            overScrollMode = android.view.View.OVER_SCROLL_NEVER
+                            WebView.setWebContentsDebuggingEnabled(com.example.BuildConfig.DEBUG)
+                            addJavascriptInterface(bridge, "AnyFilesBridge")
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                                    docLoader.shouldInterceptRequest(request.url)
+                            }
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onConsoleMessage(m: ConsoleMessage): Boolean {
+                                    android.util.Log.d("CraftWeb", "${m.messageLevel()} ${m.message()} (${m.sourceId()}:${m.lineNumber()})")
+                                    return true
+                                }
+
+                                override fun onShowFileChooser(
+                                    view: WebView,
+                                    callback: ValueCallback<Array<Uri>>,
+                                    params: FileChooserParams
+                                ): Boolean {
+                                    fileChooserCallback?.onReceiveValue(null)
+                                    fileChooserCallback = callback
+                                    return try {
+                                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                                            addCategory(Intent.CATEGORY_OPENABLE)
+                                            type = "*/*"
+                                            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
+                                        }
+                                        chooserLauncher.launch(intent)
+                                        true
+                                    } catch (_: Exception) {
+                                        fileChooserCallback = null
+                                        callback.onReceiveValue(null)
+                                        false
+                                    }
+                                }
+                            }
+                            val displayName = Uri.encode(document.displayName)
+                            loadUrl("https://$CRAFT_HOST/web/host.html?app=${engine.id}&doc=$token&name=$displayName")
+                            webViewRef = this
+                        }
+                    }
+                )
+                if (!ready) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator(modifier = Modifier.size(36.dp))
+                            Text(
+                                text = "Opening in ${engine.title}\u2026",
+                                modifier = Modifier.padding(top = 16.dp),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun mimeForName(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
+    "pdf" -> "application/pdf"
+    "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+    "odt" -> "application/vnd.oasis.opendocument.text"
+    "rtf" -> "application/rtf"
+    "md" -> "text/markdown"
+    "txt" -> "text/plain"
+    "csv" -> "text/csv"
+    "png" -> "image/png"
+    else -> "application/octet-stream"
+}
+
+@Suppress("unused")
+private fun displayNameOf(context: android.content.Context, uri: Uri): String? =
+    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+        if (it.moveToFirst()) it.getString(0) else null
+    }
+
+/** The object the host page calls as `AnyFilesBridge`. Methods run on a WebView binder thread. */
+class CraftBridge internal constructor(
+    private val onOpened: () -> Unit,
+    private val onDirty: (Boolean) -> Unit,
+    private val onFailed: (String) -> Unit,
+    private val onSave: (PendingSave) -> Unit
+) {
+    private val buffers = HashMap<String, ByteArrayOutputStream>()
+
+    @JavascriptInterface fun opened() = onOpened()
+
+    @JavascriptInterface fun dirty(value: Boolean) = onDirty(value)
+
+    @JavascriptInterface fun failed(message: String) = onFailed(message)
+
+    @JavascriptInterface
+    fun saveChunk(sid: String, index: Int, total: Int, name: String, saveAs: Boolean, export: Boolean, id: String, b64: String) {
+        val bytes = Base64.decode(b64, Base64.DEFAULT)
+        synchronized(buffers) {
+            val buf = buffers.getOrPut(sid) { ByteArrayOutputStream() }
+            buf.write(bytes)
+            if (index == total - 1) {
+                buffers.remove(sid)
+                onSave(PendingSave(name, saveAs, export, id, buf.toByteArray()))
+            }
+        }
+    }
+}
+#####FILE app/src/main/java/com/example/craft/CraftEngine.kt
+package com.example.craft
+
+import com.example.data.model.DocumentFormat
+
+/**
+ * The four Rust/WASM engines (storytold wordcraft, gridcraft, deckcraft, pdfcraft) that open and
+ * edit files inside AnyFiles. Each is a prebuilt web bundle under assets/web/<id>/ and speaks the
+ * Craft host protocol: `<id>:ready`, `<id>:open`, `<id>:save`, `<id>:dirty`, `<id>:failed`.
+ */
+enum class CraftEngine(val id: String, val title: String) {
+    WORD("wordcraft", "WordCraft"),
+    GRID("gridcraft", "GridCraft"),
+    DECK("deckcraft", "DeckCraft"),
+    PDF("pdfcraft", "PdfCraft");
+
+    companion object {
+        fun forFormat(format: DocumentFormat): CraftEngine? = when (format) {
+            DocumentFormat.DOCX -> WORD
+            DocumentFormat.XLSX -> GRID
+            DocumentFormat.PPTX -> DECK
+            DocumentFormat.PDF -> PDF
+            else -> null
+        }
+    }
+}
+#####FILE ci/craft-sources.txt
+# engine version (official web release zip of github.com/storytold/<engine>)
+wordcraft 0.19.1
+gridcraft 0.20.0
+deckcraft 0.20.0
+pdfcraft 0.23.2
+#####FILE ci/emulator_smoke.sh
+#!/usr/bin/env bash
+# Installs the debug APK, opens a sample document through a VIEW intent and checks the engine started.
+set -uo pipefail
+S="$1"
+PKG=com.dotwellabs.anyfiles
+mkdir -p smoke-out
+adb install -r AnyFiles-debug.apk
+adb logcat -c
+# Put the sample in the app's private storage so no storage permission is needed.
+adb push "samples/sample.$S" /data/local/tmp/sample.$S
+adb shell run-as $PKG mkdir -p files
+adb shell run-as $PKG cp /data/local/tmp/sample.$S files/sample.$S
+case "$S" in
+  docx) MIME=application/vnd.openxmlformats-officedocument.wordprocessingml.document;;
+  xlsx) MIME=application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;;
+  pptx) MIME=application/vnd.openxmlformats-officedocument.presentationml.presentation;;
+  pdf)  MIME=application/pdf;;
+esac
+adb shell am start -W -a android.intent.action.VIEW -d "file:///data/data/$PKG/files/sample.$S" -t "$MIME" -n $PKG/com.example.MainActivity
+sleep 20
+adb exec-out screencap -p > smoke-out/after-launch-$S.png
+OK=0
+for i in $(seq 1 24); do
+  if adb logcat -d -s CraftWeb:I | grep -q "OPENED"; then OK=1; break; fi
+  sleep 5
+done
+sleep 10
+adb exec-out screencap -p > smoke-out/opened-$S.png
+adb logcat -d > smoke-out/logcat-$S.txt
+adb logcat -d -s CraftWeb:V | tail -80
+if [ "$OK" != 1 ]; then echo "ENGINE DID NOT OPEN THE DOCUMENT"; exit 1; fi
+echo "engine opened $S"
+#####FILE ci/fetch_engines.sh
+#!/usr/bin/env bash
+# Downloads the pinned official web builds of the four Craft engines into app/src/main/assets/web/<engine>/.
+set -euo pipefail
+DEST="${1:-app/src/main/assets/web}"
+grep -v '^#' ci/craft-sources.txt | while read -r app ver; do
+  [ -n "$app" ] || continue
+  url="https://github.com/storytold/$app/releases/download/v$ver/$app-web-$ver.zip"
+  echo "== $app $ver"
+  curl -fsSL --retry 3 -o "/tmp/$app.zip" "$url"
+  rm -rf "$DEST/$app" "/tmp/$app-x"
+  mkdir -p "$DEST/$app" "/tmp/$app-x"
+  unzip -q "/tmp/$app.zip" -d "/tmp/$app-x"
+  inner=$(find "/tmp/$app-x" -maxdepth 1 -mindepth 1 -type d | head -n 1)
+  cp -r "$inner"/. "$DEST/$app/"
+  test -f "$DEST/$app/index.html"
+  du -sh "$DEST/$app"
+done
+#####FILE ci/make_samples.py
+"""Creates one small sample of each supported format for the emulator smoke test."""
+import sys, pathlib
+out = pathlib.Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
+
+from docx import Document
+d = Document(); d.add_heading("AnyFiles sample", 0); d.add_paragraph("Hello from WordCraft inside AnyFiles."); d.save(out / "sample.docx")
+
+from openpyxl import Workbook
+wb = Workbook(); ws = wb.active; ws.append(["Item", "Qty", "Price"]); ws.append(["Apple", 3, 1.5]); ws.append(["Pear", 2, 2.25]); ws["D2"] = "=B2*C2"; wb.save(out / "sample.xlsx")
+
+from pptx import Presentation
+p = Presentation(); s = p.slides.add_slide(p.slide_layouts[0]); s.shapes.title.text = "AnyFiles sample"; s.placeholders[1].text = "Hello from DeckCraft"; p.save(out / "sample.pptx")
+
+from reportlab.pdfgen import canvas
+c = canvas.Canvas(str(out / "sample.pdf")); c.drawString(100, 750, "Hello from PdfCraft inside AnyFiles."); c.showPage(); c.save()
