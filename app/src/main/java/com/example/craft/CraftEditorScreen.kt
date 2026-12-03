@@ -78,7 +78,7 @@ internal class PendingSave(val name: String, val saveAs: Boolean, val export: Bo
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun CraftEditorScreen(
+internal fun CraftEditorInner(
     engine: CraftEngine,
     document: DocumentEntity,
     repository: FolioRepository,
