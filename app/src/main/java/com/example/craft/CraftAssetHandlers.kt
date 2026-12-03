@@ -9,7 +9,7 @@ import java.io.FileNotFoundException
 
 const val CRAFT_HOST = "appassets.androidplatform.net"
 
-/** Serves assets/web/** with the MIME types the WASM bundles need (notably application/wasm). */
+/** Serves the bundled web assets with the MIME types the WASM bundles need (notably application/wasm). */
 class CraftWebAssetHandler(private val context: Context) : WebViewAssetLoader.PathHandler {
     override fun handle(path: String): WebResourceResponse? {
         val clean = path.trimStart('/')
