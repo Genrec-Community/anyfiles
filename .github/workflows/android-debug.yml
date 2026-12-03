@@ -136,7 +136,7 @@ jobs:
         run: |
           cd smoke-out
           git init -q
-          git checkout -q -b shots-@@{{ matrix.sample }}
+          git checkout -q -b shots-${{ matrix.sample }}
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
