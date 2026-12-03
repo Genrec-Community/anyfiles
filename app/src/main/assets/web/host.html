@@ -80,6 +80,15 @@
   window.anyFilesSaved = function (id) { if (id) post('saved', { id: id }); };
 
   var src = app + '/index.html?host=parent' + (author ? '&author=' + encodeURIComponent(author) : '');
+  function fit() {
+    var h = window.innerHeight || document.documentElement.clientHeight || screen.height;
+    var w = window.innerWidth || document.documentElement.clientWidth || screen.width;
+    frame.style.height = h + 'px';
+    frame.style.width = w + 'px';
+  }
+  fit();
+  window.addEventListener('resize', fit);
+  setInterval(fit, 500);
   var diagN = 0;
   var diagT = setInterval(function () {
     try {
