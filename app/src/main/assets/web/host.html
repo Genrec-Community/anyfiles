@@ -1,0 +1,87 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>AnyFiles engine host</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #f1f1f3; }
+  iframe { border: 0; width: 100%; height: 100%; display: block; }
+</style>
+</head>
+<body>
+<iframe id="engine" allow="clipboard-read; clipboard-write"></iframe>
+<script>
+(function () {
+  var q = new URLSearchParams(location.search);
+  var app = q.get('app');
+  var token = q.get('doc');
+  var name = q.get('name') || 'document';
+  var author = q.get('author') || '';
+  var frame = document.getElementById('engine');
+  var origin = location.origin;
+  var bridge = window.AnyFilesBridge;
+  var opened = false;
+
+  function post(kind, fields) {
+    var msg = Object.assign({ type: app + ':' + kind }, fields || {});
+    frame.contentWindow.postMessage(msg, origin);
+  }
+
+  async function openDocument() {
+    if (opened) return;
+    opened = true;
+    try {
+      var res = await fetch('/doc/' + encodeURIComponent(token), { cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      var bytes = await res.arrayBuffer();
+      frame.contentWindow.postMessage({ type: app + ':open', name: name, bytes: bytes }, origin, [bytes]);
+      if (bridge) bridge.opened();
+    } catch (e) {
+      if (bridge) bridge.failed('could not read the document: ' + e);
+    }
+  }
+
+  function toBase64(buf) {
+    var bin = '', arr = new Uint8Array(buf), step = 0x8000;
+    for (var i = 0; i < arr.length; i += step) {
+      bin += String.fromCharCode.apply(null, arr.subarray(i, i + step));
+    }
+    return btoa(bin);
+  }
+
+  function sendSave(d) {
+    if (!bridge) return;
+    var buf = d.bytes instanceof ArrayBuffer ? d.bytes : (d.bytes && d.bytes.buffer ? d.bytes.buffer : null);
+    if (!buf) { bridge.failed('save carried no bytes'); return; }
+    var sid = String(Date.now()) + Math.random().toString(36).slice(2);
+    var CH = 600000; // bytes per chunk before base64
+    var total = Math.max(1, Math.ceil(buf.byteLength / CH));
+    for (var i = 0; i < total; i++) {
+      var part = buf.slice(i * CH, Math.min(buf.byteLength, (i + 1) * CH));
+      bridge.saveChunk(sid, i, total, String(d.name || name), !!d.saveAs, !!d.export, d.id ? String(d.id) : '', toBase64(part));
+    }
+  }
+
+  window.addEventListener('message', function (e) {
+    if (e.source !== frame.contentWindow || e.origin !== origin) return;
+    var d = e.data;
+    if (!d || typeof d.type !== 'string') return;
+    var i = d.type.indexOf(':');
+    if (i < 0 || d.type.slice(0, i) !== app) return;
+    var kind = d.type.slice(i + 1);
+    if (kind === 'ready') { openDocument(); }
+    else if (kind === 'save') { sendSave(d); }
+    else if (kind === 'dirty') { if (bridge) bridge.dirty(!!d.dirty); }
+    else if (kind === 'failed') { if (bridge) bridge.failed(String(d.error || 'engine failed to start')); }
+  });
+
+  // Native side confirms a save so the engine can clear its dirty flag.
+  window.anyFilesSaved = function (id) { if (id) post('saved', { id: id }); };
+
+  var src = app + '/index.html?host=parent' + (author ? '&author=' + encodeURIComponent(author) : '');
+  frame.src = src;
+})();
+</script>
+</body>
+</html>
