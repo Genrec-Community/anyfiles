@@ -85,7 +85,10 @@
   function fit() {
     var h = window.innerHeight || document.documentElement.clientHeight || screen.height;
     var w = window.innerWidth || document.documentElement.clientWidth || screen.width;
-    frame.style.height = h + 'px';
+    var k = ({ pdfcraft: 2, deckcraft: 1.5 })[app] || 1;
+    frame.style.transformOrigin = '0 0';
+    frame.style.transform = k === 1 ? '' : 'scale(' + (1 / k) + ')';
+    frame.style.height = Math.round(h * k) + 'px';
     frame.style.width = w + 'px';
   }
   fit();
