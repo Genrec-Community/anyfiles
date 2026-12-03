@@ -1,0 +1,126 @@
+name: Android debug APK (with Craft engines)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "anyfiles-src.zip"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-debug-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: Debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack source zip (first run only)
+        run: |
+          set -euo pipefail
+          if [ -f anyfiles-src.zip ]; then
+            unzip -q -o anyfiles-src.zip
+            rm anyfiles-src.zip
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            git commit -m "Add AnyFiles with Craft engines (WordCraft, GridCraft, DeckCraft, PdfCraft)"
+            git push origin HEAD:main
+          fi
+
+      - name: Fetch the Craft engine web builds (pinned in ci/craft-sources.txt)
+        run: ci/fetch_engines.sh
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+          cache-read-only: false
+
+      - name: Restore shared debug keystore
+        run: base64 -d ci/debug.keystore.b64 > debug.keystore
+
+      - name: Build debug APK
+        run: gradle :app:assembleDebug --stacktrace
+
+      - name: Name the APK
+        run: |
+          set -euo pipefail
+          cp app/build/outputs/apk/debug/app-debug.apk AnyFiles-debug.apk
+          ls -lh AnyFiles-debug.apk
+          unzip -l AnyFiles-debug.apk | grep -E "assets/web/(host.html|[a-z]+/index.html)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AnyFiles-debug-apk
+          path: AnyFiles-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish APK to the debug-latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release view debug-latest > /dev/null 2>&1 || gh release create debug-latest \
+            --prerelease --title "Debug build (latest)" \
+            --notes "Latest debug APK built by CI. Install over any previous debug build."
+          gh release upload debug-latest AnyFiles-debug.apk --clobber
+          gh release view debug-latest --json url -q .url
+
+  emulator:
+    name: Emulator smoke (${{ matrix.sample }})
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        sample: [docx, xlsx, pptx, pdf]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: AnyFiles-debug-apk
+
+      - name: Make sample files
+        run: |
+          pip install python-docx openpyxl python-pptx reportlab
+          python ci/make_samples.py samples
+          ls -l samples
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: bash ci/emulator_smoke.sh ${{ matrix.sample }}
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-${{ matrix.sample }}
+          path: smoke-out
+          if-no-files-found: warn
