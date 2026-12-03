@@ -38,7 +38,7 @@
       frame.contentWindow.postMessage({ type: app + ':open', name: name, bytes: bytes }, origin, [bytes]);
       if (bridge) bridge.opened();
       var SC = { wordcraft: ['execute', 'ui.interfaceSize', { percent: 65 }], gridcraft: ['execute', 'view.interfaceScale', { percent: 75 }], pdfcraft: ['request', 'ui.panel', { panel: 'tools', open: false }] }[app];
-      if (SC) { var tries = 0, tm = setInterval(function () { try { var api = frame.contentWindow[app]; if (api && api.execute) { api.execute(SC[0], SC[1]); clearInterval(tm); } } catch (e) {} if (++tries > 30) clearInterval(tm); }, 700); }
+      if (SC) { var tries = 0, tm = setInterval(function () { try { var api = frame.contentWindow[app]; if (api && api[SC[0]]) { api[SC[0]](SC[1], SC[2]); clearInterval(tm); } } catch (e) {} if (++tries > 30) clearInterval(tm); }, 700); }
     } catch (e) {
       if (bridge) bridge.failed('could not read the document: ' + e);
     }
